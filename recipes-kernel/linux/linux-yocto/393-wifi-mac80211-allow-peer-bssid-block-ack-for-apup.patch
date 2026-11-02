@@ -22,16 +22,14 @@ Signed-off-by: Federico Briata <federico@briata.org>
 
 Upstream-Status: Backport [https://github.com/tk154/openwrt/commit/4afebf2dc6288fe16a02e9c7d41b1c347145a3fc]
 
-Adapted for mac80211 5.15: the foreign-BSSID check uses ieee80211_bssid_match()
-and the destination is compared with ether_addr_equal(), as
-ieee80211_is_our_addr() only exists from 6.0. IEEE80211_MIN_ACTION_SIZE takes
-no argument and action_code is inside u.action.u.
+Adapted with adapt_393_patch.sh for mac80211 where IEEE80211_MIN_ACTION_SIZE
+takes no argument and action_code is inside u.action.u (6.6, 6.12).
 ---
 --- a/net/mac80211/rx.c
 +++ b/net/mac80211/rx.c
-@@ -4111,6 +4111,82 @@ EXPORT_SYMBOL(ieee80211_mark_rx_ba_filte
- 
- /* main receive path */
+@@ -4365,6 +4365,82 @@ static inline int ieee80211_bssid_match(
+ 	       is_broadcast_ether_addr(raddr);
+ }
  
 +/* Block Ack requests sent with our BSSID went unanswered: retry them now. */
 +static void ieee80211_apup_peer_bssid_learned(struct sta_info *sta)
@@ -79,7 +77,7 @@ no argument and action_code is inside u.action.u.
 +	if (vlan->vif.type != NL80211_IFTYPE_AP_VLAN ||
 +	    !vlan->wdev.use_4addr ||
 +	    rcu_access_pointer(vlan->u.vlan.sta) != sta ||
-+	    !ether_addr_equal(mgmt->da, rx->sdata->vif.addr) ||
++	    !ieee80211_is_our_addr(rx->sdata, mgmt->da, &rx->link_id) ||
 +	    !ether_addr_equal(mgmt->sa, sta->sta.addr) ||
 +	    !ether_addr_equal(mgmt->bssid, sta->sta.addr))
 +		return false;
@@ -112,9 +110,9 @@ no argument and action_code is inside u.action.u.
  static bool ieee80211_accept_frame(struct ieee80211_rx_data *rx)
  {
  	struct ieee80211_sub_if_data *sdata = rx->sdata;
-@@ -4187,6 +4263,12 @@ static bool ieee80211_accept_frame(struc
- 
- 		if (!ieee80211_bssid_match(bssid, sdata->vif.addr)) {
+@@ -4448,6 +4524,12 @@ static bool ieee80211_accept_frame(struc
+ 		if (!is_broadcast_ether_addr(bssid) &&
+ 		    !ieee80211_is_our_addr(sdata, bssid, NULL)) {
  			/*
 +			 * Return now: the later action-frame check would also reject a
 +			 * peer BSSID that differs from our address.
@@ -127,7 +125,7 @@ no argument and action_code is inside u.action.u.
  			 * and location updates. Note that mac80211
 --- a/net/mac80211/agg-rx.c
 +++ b/net/mac80211/agg-rx.c
-@@ -234,9 +234,12 @@ static void ieee80211_send_addba_resp(st
+@@ -218,9 +218,12 @@ static void ieee80211_send_addba_resp(st
  	mgmt = skb_put_zero(skb, 24);
  	memcpy(mgmt->da, da, ETH_ALEN);
  	memcpy(mgmt->sa, sdata->vif.addr, ETH_ALEN);
@@ -142,7 +140,7 @@ no argument and action_code is inside u.action.u.
 +		 sdata->vif.type == NL80211_IFTYPE_MESH_POINT)
  		memcpy(mgmt->bssid, sdata->vif.addr, ETH_ALEN);
  	else if (sdata->vif.type == NL80211_IFTYPE_STATION)
- 		memcpy(mgmt->bssid, sdata->u.mgd.bssid, ETH_ALEN);
+ 		memcpy(mgmt->bssid, sdata->vif.cfg.ap_addr, ETH_ALEN);
 --- a/net/mac80211/agg-tx.c
 +++ b/net/mac80211/agg-tx.c
 @@ -77,9 +77,12 @@ static void ieee80211_send_addba_request
@@ -160,10 +158,10 @@ no argument and action_code is inside u.action.u.
 +		 sdata->vif.type == NL80211_IFTYPE_MESH_POINT)
  		memcpy(mgmt->bssid, sdata->vif.addr, ETH_ALEN);
  	else if (sdata->vif.type == NL80211_IFTYPE_STATION)
- 		memcpy(mgmt->bssid, sdata->u.mgd.bssid, ETH_ALEN);
+ 		memcpy(mgmt->bssid, sdata->vif.cfg.ap_addr, ETH_ALEN);
 --- a/net/mac80211/ht.c
 +++ b/net/mac80211/ht.c
-@@ -428,9 +428,12 @@ void ieee80211_send_delba(struct ieee802
+@@ -474,9 +474,12 @@ void ieee80211_send_delba(struct ieee802
  	mgmt = skb_put_zero(skb, 24);
  	memcpy(mgmt->da, da, ETH_ALEN);
  	memcpy(mgmt->sa, sdata->vif.addr, ETH_ALEN);
@@ -178,10 +176,10 @@ no argument and action_code is inside u.action.u.
 +		 sdata->vif.type == NL80211_IFTYPE_MESH_POINT)
  		memcpy(mgmt->bssid, sdata->vif.addr, ETH_ALEN);
  	else if (sdata->vif.type == NL80211_IFTYPE_STATION)
- 		memcpy(mgmt->bssid, sdata->u.mgd.bssid, ETH_ALEN);
+ 		memcpy(mgmt->bssid, sdata->deflink.u.mgd.bssid, ETH_ALEN);
 --- a/net/mac80211/ieee80211_i.h
 +++ b/net/mac80211/ieee80211_i.h
-@@ -313,6 +313,9 @@ struct ieee80211_if_vlan {
+@@ -315,6 +315,9 @@ struct ieee80211_if_vlan {
  	/* used for all tx if the VLAN is configured to 4-addr mode */
  	struct sta_info __rcu *sta;
  	atomic_t num_mcast_sta; /* number of stations receiving multicast */
