@@ -62,14 +62,20 @@ mesh_nat_rule() {
     echo "-o $MESH_IF -j MASQUERADE"
 }
 
+# The peer number is allocated per BSS: put the parent interface in the name so that
+# the peers of two radios do not all start with mv1 (mv<parent>_<number>)
+mesh_mv_name() {
+    printf 'mv%s_%s' "$(printf '%s' "${1%.*}" | tr -cd 'a-zA-Z0-9' | cut -c1-8)" "$2"
+}
+
 # $1: peer interface, $2: its number
 mesh_peer_attached() {
-    batctl meshif "$MESH_IF" if | awk -v iface="mv$2:" '$1 == iface {found=1} END {exit !found}'
+    batctl meshif "$MESH_IF" if | awk -v iface="$(mesh_mv_name "$1" "$2"):" '$1 == iface {found=1} END {exit !found}'
 }
 
 mesh_peer_up() {
     sta_if=$1
-    MV_IF="mv$2"
+    MV_IF=$(mesh_mv_name "$sta_if" "$2")
     # Peer MAC on this WDS link; empty until hostapd has moved the station here, so retry on the next pass
     PEER_MAC=$(iw dev "$sta_if" station dump 2>/dev/null | awk '/^Station/ {print $2; exit}')
     [ -n "$PEER_MAC" ] || return 1
@@ -84,7 +90,7 @@ mesh_peer_up() {
 }
 
 mesh_stop() {
-    for mv_path in /sys/class/net/mv[0-9]*; do
+    for mv_path in /sys/class/net/mv[0-9]* /sys/class/net/mv*_[0-9]*; do
         [ ! -e "$mv_path" ] || ip link del "${mv_path##*/}" 2>/dev/null || true
     done
 }
