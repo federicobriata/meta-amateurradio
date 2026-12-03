@@ -14,11 +14,6 @@ and TDLS action filters. Subsequent RX checks remain in place. There is
 no explicit APuP station flag, so match the peer addressing pattern.
 
 Signed-off-by: Gioacchino Mazzurco <gio@polymathes.cc>
-
-Upstream-Status: Backport [https://github.com/tk154/openwrt/commit/4afebf2dc6288fe16a02e9c7d41b1c347145a3fc]
-
-Adapted with adapt_393_patch.sh for mac80211 where IEEE80211_MIN_ACTION_SIZE
-takes no argument and action_code is inside u.action.u (6.6, 6.12).
 ---
 --- a/net/mac80211/rx.c
 +++ b/net/mac80211/rx.c
@@ -32,7 +27,7 @@ takes no argument and action_code is inside u.action.u (6.6, 6.12).
 +	size_t min_len;
 +
 +	if (!ieee80211_is_action(mgmt->frame_control) ||
-+	    rx->skb->len < IEEE80211_MIN_ACTION_SIZE + 1 ||
++	    rx->skb->len < IEEE80211_MIN_ACTION_SIZE(action_code) ||
 +	    mgmt->u.action.category != WLAN_CATEGORY_BACK)
 +		return false;
 +
@@ -49,15 +44,15 @@ takes no argument and action_code is inside u.action.u (6.6, 6.12).
 +	    !ether_addr_equal(mgmt->bssid, sta->sta.addr))
 +		return false;
 +
-+	switch (mgmt->u.action.u.addba_req.action_code) {
++	switch (mgmt->u.action.action_code) {
 +	case WLAN_ACTION_ADDBA_REQ:
-+		min_len = IEEE80211_MIN_ACTION_SIZE + sizeof(mgmt->u.action.u.addba_req);
++		min_len = IEEE80211_MIN_ACTION_SIZE(addba_req);
 +		break;
 +	case WLAN_ACTION_ADDBA_RESP:
-+		min_len = IEEE80211_MIN_ACTION_SIZE + sizeof(mgmt->u.action.u.addba_resp);
++		min_len = IEEE80211_MIN_ACTION_SIZE(addba_resp);
 +		break;
 +	case WLAN_ACTION_DELBA:
-+		min_len = IEEE80211_MIN_ACTION_SIZE + sizeof(mgmt->u.action.u.delba);
++		min_len = IEEE80211_MIN_ACTION_SIZE(delba);
 +		break;
 +	default:
 +		return false;
@@ -66,7 +61,7 @@ takes no argument and action_code is inside u.action.u (6.6, 6.12).
 +		return false;
 +
 +	pr_info_ratelimited("mac80211: %s APuP BA peer-BSSID exception accepted peer=%pM action=%u SA=%pM DA=%pM BSSID=%pM\n",
-+		vlan->name, sta->sta.addr, mgmt->u.action.u.addba_req.action_code,
++		vlan->name, sta->sta.addr, mgmt->u.action.action_code,
 +		mgmt->sa, mgmt->da, mgmt->bssid);
 +	return true;
 +}
