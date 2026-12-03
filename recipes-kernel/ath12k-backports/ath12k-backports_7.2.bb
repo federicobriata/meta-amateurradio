@@ -112,3 +112,4 @@ do_install() {
 # split into kernel-module-* packages that would clash with the kernel's.
 PACKAGESPLITFUNCS:remove = "split_kernel_module_packages"
 FILES:${PN} = "${nonarch_base_libdir}/modules/${KERNEL_VERSION}/updates/backports"
+RRECOMMENDS:${PN} = "ath12k-firmware"
