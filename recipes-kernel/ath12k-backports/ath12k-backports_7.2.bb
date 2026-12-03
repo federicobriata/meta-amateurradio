@@ -7,7 +7,7 @@ SECTION = "kernel/modules"
 LICENSE = "GPL-2.0-only"
 LIC_FILES_CHKSUM = "file://COPYING;md5=6bc538ed5bd9a7fc9398086aedcd7e46"
 
-# The build/ patches are the ones OpenWrt applies to this tarball (main 04be4407556).
+# The build/ and ath12k/ patches are the ones OpenWrt applies to this tarball (main 04be4407556).
 SRC_URI = " \
     https://github.com/openwrt/backports/releases/download/backports-v${PV}/backports-${PV}.tar.zst \
     file://build/000-fix_kconfig.patch \
@@ -29,6 +29,15 @@ SRC_URI = " \
     file://build/300-backports-handle-genlmsg_multicast_allns-upstream-ba.patch \
     file://build/400-restore-old-debugfs_fops.patch \
     file://build/410-mac80211-convert-short-fops-to-debugfs-files.patch \
+    file://ath12k/001-v7.4-wifi-ath12k-support-calibration-variant-from-device-.patch \
+    file://ath12k/100-ath12k-prevent-ltssm-startup-crash.patch \
+    file://ath12k/102-wifi-ath12k-limit-WMI_SCAN_CHAN_LIST_CMDID-arg.patch \
+    file://ath12k/103-wifi-ath12k-fix-5GHz-operation-on-wideband-QCN.patch \
+    file://ath12k/104-wifi-ath12k-fix-regulatory-range-for-wideband-radios.patch \
+    file://ath12k/105-wifi-ath12k-assign-device-id-from-the-WSI-index.patch \
+    file://ath12k/108-wifi-ath12k-skip-unknown-DMA-capabilities-without-holes.patch \
+    file://ath12k/109-wifi-ath12k-read-split-PHY-topology-when-OTP-is-unset.patch \
+    file://ath12k/110-wifi-ath12k-fix-stride-mismatch-in-mac_phy_caps_parse.patch \
 "
 SRC_URI[sha256sum] = "6ec76a4cb0988b5382b2fc5053610a56ada90b8ef6a5a4f2807cd433badb9454"
 
