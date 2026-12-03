@@ -1,0 +1,40 @@
+From: Federico Briata <federico-pietro.briata@cnhind.com>
+Subject: [PATCH] wifi: ath12k: complete the checksum of 4-address frames
+
+The hardware checksum engine does not complete the checksum of the 4-address
+frames sent to the APuP and WDS peers: the UDP and ICMPv6 packets sent
+directly on the interface of the peer arrive with a wrong checksum and the
+receiver drops them, so a layer 3 mesh (babel) never converges. Complete the
+checksum in the driver for these frames and keep the offload for the others.
+
+---
+--- a/drivers/net/wireless/ath/ath12k/wifi7/dp_tx.c
++++ b/drivers/net/wireless/ath/ath12k/wifi7/dp_tx.c
+@@ -196,11 +196,22 @@
+ 
+ 	if (skb->ip_summed == CHECKSUM_PARTIAL &&
+ 	    ti.encap_type != HAL_TCL_ENCAP_TYPE_RAW) {
+-		ti.flags0 |= u32_encode_bits(1, HAL_TCL_DATA_CMD_INFO2_IP4_CKSUM_EN) |
+-			     u32_encode_bits(1, HAL_TCL_DATA_CMD_INFO2_UDP4_CKSUM_EN) |
+-			     u32_encode_bits(1, HAL_TCL_DATA_CMD_INFO2_UDP6_CKSUM_EN) |
+-			     u32_encode_bits(1, HAL_TCL_DATA_CMD_INFO2_TCP4_CKSUM_EN) |
+-			     u32_encode_bits(1, HAL_TCL_DATA_CMD_INFO2_TCP6_CKSUM_EN);
++		if (!eth && ieee80211_has_a4(hdr->frame_control)) {
++			/* The hardware does not complete the checksum of the
++			 * 4-address frames (APuP and WDS peers): do it here.
++			 */
++			if (skb_checksum_help(skb)) {
++				ret = -EINVAL;
++				goto fail_remove_tx_buf;
++			}
++			hdr = (void *)skb->data;
++		} else {
++			ti.flags0 |= u32_encode_bits(1, HAL_TCL_DATA_CMD_INFO2_IP4_CKSUM_EN) |
++				     u32_encode_bits(1, HAL_TCL_DATA_CMD_INFO2_UDP4_CKSUM_EN) |
++				     u32_encode_bits(1, HAL_TCL_DATA_CMD_INFO2_UDP6_CKSUM_EN) |
++				     u32_encode_bits(1, HAL_TCL_DATA_CMD_INFO2_TCP4_CKSUM_EN) |
++				     u32_encode_bits(1, HAL_TCL_DATA_CMD_INFO2_TCP6_CKSUM_EN);
++		}
+ 	}
+ 
+ 	ti.flags1 |= u32_encode_bits(1, HAL_TCL_DATA_CMD_INFO3_TID_OVERWRITE);
