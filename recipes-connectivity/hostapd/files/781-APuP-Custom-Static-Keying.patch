@@ -21,6 +21,10 @@ never add it again and keep the Block Ack and sequence state of the previous
 session, so on open networks the link stayed degraded until the station was
 removed by hand. The PTK is still installed only when WPA is enabled.
 
+A BSS with WPA but without a PSK (WPA-EAP, for example) cannot derive the
+key: its APuP peers are ignored, instead of being authorized with no
+pairwise key, which would let mac80211 accept their unencrypted frames.
+
 Upstream-Status: Pending
 ---
 --- a/src/ap/ap_config.h
@@ -38,7 +42,7 @@ Upstream-Status: Pending
  
 --- a/src/ap/apup.c
 +++ b/src/ap/apup.c
-@@ -22,6 +22,81 @@
+@@ -22,6 +22,85 @@
  #include "ieee802_11.h"
  #include "ap_drv_ops.h"
  #include "sta_info.h"
@@ -59,6 +63,10 @@ Upstream-Status: Pending
 +	u8 *ie = NULL;
 +
 +	conf->apup_session_nonce_set = false;
++
++	if (conf->wpa && !conf->ssid.wpa_psk)
++		wpa_printf(MSG_ERROR,
++		           "APuP: WPA needs a PSK, peers are ignored");
 +
 +	if (random_get_bytes(conf->apup_session_nonce, WPA_NONCE_LEN) < 0) {
 +		wpa_printf(MSG_ERROR, "APuP: Failed to generate session nonce");
@@ -120,10 +128,16 @@ Upstream-Status: Pending
  
  void apup_process_beacon(struct hostapd_data *hapd,
                const struct ieee80211_mgmt *mgmt, size_t len,
-@@ -39,9 +114,20 @@
+@@ -39,9 +118,26 @@
  	        os_memcmp(elems->ssid, hapd->conf->ssid.ssid, elems->ssid_len))
  		return;
  
++	/* The key is derived from the PSK: without one a peer would be
++	 * authorized with no pairwise key and mac80211 would accept its
++	 * unencrypted frames */
++	if (hapd->conf->wpa && !hapd->conf->ssid.wpa_psk)
++		return;
++
 +	const u8 *peer_nonce = apup_peer_session_nonce(mgmt, len);
 +
  	struct sta_info* sta_ret = ap_get_sta(hapd, mgmt->bssid);
@@ -143,7 +157,7 @@ Upstream-Status: Pending
  
  	sta_ret = ap_sta_add(hapd, mgmt->bssid);
  	if (!sta_ret)
-@@ -51,6 +137,11 @@
+@@ -51,6 +147,11 @@
  		return;
  	}
  
@@ -155,7 +169,7 @@ Upstream-Status: Pending
  	/* TODO: this has been added just to making compiler happy after breaking
  	 * changes introduced in 11a607d121df512e010148bedcb4263a03329dc7 to support
  	 * IEEE80211BE Multi Link Operation. Look at that commit with more time and
-@@ -76,8 +167,7 @@
+@@ -76,8 +177,7 @@
  	sta_ret->flags |= WLAN_STA_AUTH;
  	wpa_auth_sm_event(sta_ret->wpa_sm, WPA_AUTH);
  
@@ -165,7 +179,7 @@ Upstream-Status: Pending
  	sta_ret->auth_alg = WLAN_AUTH_OPEN;
  	mlme_authenticate_indication(hapd, sta_ret);
  
-@@ -180,6 +270,45 @@
+@@ -180,6 +280,45 @@
  	os_free(sta_ret->ifname_wds);
  	sta_ret->ifname_wds = os_strdup(mIfname);
  
