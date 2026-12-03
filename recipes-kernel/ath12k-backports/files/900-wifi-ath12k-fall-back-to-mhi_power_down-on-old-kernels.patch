@@ -1,0 +1,22 @@
+From: Federico Briata <federico-pietro.briata@cnhind.com>
+Subject: [PATCH] wifi: ath12k: fall back to mhi_power_down() on old kernels
+
+mhi_power_down_keep_dev() only exists in newer kernels. It is used only
+to suspend, so on kernels without it power the MHI down the usual way.
+
+---
+--- a/drivers/net/wireless/ath/ath12k/mhi.c
++++ b/drivers/net/wireless/ath/ath12k/mhi.c
+@@ -447,7 +447,12 @@
+ 		ret = 0;
+ 		break;
+ 	case ATH12K_MHI_POWER_OFF_KEEP_DEV:
++#if LINUX_VERSION_IS_LESS(6,14,0)
++		/* No mhi_power_down_keep_dev() before 6.14: the devices go away on suspend */
++		mhi_power_down(ab_pci->mhi_ctrl, true);
++#else
+ 		mhi_power_down_keep_dev(ab_pci->mhi_ctrl, true);
++#endif
+ 		ret = 0;
+ 		break;
+ 	case ATH12K_MHI_FORCE_POWER_OFF:
