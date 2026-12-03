@@ -79,6 +79,11 @@ BACKPORTS_MAKE_OPTS = " \
 "
 
 do_configure() {
+    # The kernel's own copies of these headers must be used, as in OpenWrt
+    rm -rf ${S}/include/linux/ssb ${S}/include/linux/bcma ${S}/include/net/bluetooth
+    rm -f ${S}/include/linux/cordic.h ${S}/include/linux/crc8.h ${S}/include/linux/eeprom_93cx6.h \
+        ${S}/include/linux/wl12xx.h ${S}/include/linux/mhi.h ${S}/include/net/ieee80211.h \
+        ${S}/backport-include/linux/bcm47xx_nvram.h
     for opt in ${BACKPORTS_CONFIG}; do
         echo "$opt"
     done > ${S}/.config
