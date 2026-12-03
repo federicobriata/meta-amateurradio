@@ -43,3 +43,6 @@ do_install() {
 }
 
 FILES:${PN} = "${nonarch_base_libdir}/firmware/ath12k"
+
+# The firmware images are ELF files for the chip's own CPUs.
+INSANE_SKIP:${PN} += "arch"
