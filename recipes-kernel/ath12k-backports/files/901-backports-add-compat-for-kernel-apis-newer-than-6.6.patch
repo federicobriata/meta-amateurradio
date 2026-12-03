@@ -1,0 +1,111 @@
+From: Federico Briata <federico-pietro.briata@cnhind.com>
+Subject: [PATCH] backports: add the compat for kernel APIs newer than 6.6
+
+The 7.2 wireless code uses helpers that the 6.6 kernel does not have and
+that the compat layer does not provide: the kmalloc_obj() and kzalloc_obj()
+families (7.0), the spinlock_bh guard, the BH workqueues, from_work(),
+system_dfl_wq and lockdep_assert_in_rcu_read_lock().
+
+---
+--- a/backport-include/linux/slab.h
++++ b/backport-include/linux/slab.h
+@@ -7,4 +7,50 @@
+ #define kfree_sensitive(x)	kzfree(x)
+ #endif
+ 
++#if LINUX_VERSION_IS_LESS(7,0,0)
++#include <linux/overflow.h>
++
++/* Allocators of Linux 7.0 that take a type or a variable, and GFP_KERNEL by default */
++#define __bp_default_gfp(a, b, ...) b
++#define bp_default_gfp(...) __bp_default_gfp(, ##__VA_ARGS__, GFP_KERNEL)
++
++#define __bp_alloc_objs(KMALLOC, GFP, TYPE, COUNT)			\
++({									\
++	const size_t __obj_size = size_mul(sizeof(TYPE), COUNT);	\
++	(TYPE *)KMALLOC(__obj_size, GFP);				\
++})
++
++#define __bp_alloc_flex(KMALLOC, GFP, TYPE, FAM, COUNT)			\
++({									\
++	const size_t __count = (COUNT);					\
++	const size_t __obj_size = struct_size_t(TYPE, FAM, __count);	\
++	(TYPE *)KMALLOC(__obj_size, GFP);				\
++})
++
++#define kmalloc_obj(VAR_OR_TYPE, ...)					\
++	__bp_alloc_objs(kmalloc, bp_default_gfp(__VA_ARGS__), typeof(VAR_OR_TYPE), 1)
++#define kmalloc_objs(VAR_OR_TYPE, COUNT, ...)				\
++	__bp_alloc_objs(kmalloc, bp_default_gfp(__VA_ARGS__), typeof(VAR_OR_TYPE), COUNT)
++#define kmalloc_flex(VAR_OR_TYPE, FAM, COUNT, ...)			\
++	__bp_alloc_flex(kmalloc, bp_default_gfp(__VA_ARGS__), typeof(VAR_OR_TYPE), FAM, COUNT)
++#define kzalloc_obj(VAR_OR_TYPE, ...)					\
++	__bp_alloc_objs(kzalloc, bp_default_gfp(__VA_ARGS__), typeof(VAR_OR_TYPE), 1)
++#define kzalloc_objs(VAR_OR_TYPE, COUNT, ...)				\
++	__bp_alloc_objs(kzalloc, bp_default_gfp(__VA_ARGS__), typeof(VAR_OR_TYPE), COUNT)
++#define kzalloc_flex(VAR_OR_TYPE, FAM, COUNT, ...)			\
++	__bp_alloc_flex(kzalloc, bp_default_gfp(__VA_ARGS__), typeof(VAR_OR_TYPE), FAM, COUNT)
++#define kvmalloc_obj(VAR_OR_TYPE, ...)					\
++	__bp_alloc_objs(kvmalloc, bp_default_gfp(__VA_ARGS__), typeof(VAR_OR_TYPE), 1)
++#define kvmalloc_objs(VAR_OR_TYPE, COUNT, ...)				\
++	__bp_alloc_objs(kvmalloc, bp_default_gfp(__VA_ARGS__), typeof(VAR_OR_TYPE), COUNT)
++#define kvmalloc_flex(VAR_OR_TYPE, FAM, COUNT, ...)			\
++	__bp_alloc_flex(kvmalloc, bp_default_gfp(__VA_ARGS__), typeof(VAR_OR_TYPE), FAM, COUNT)
++#define kvzalloc_obj(VAR_OR_TYPE, ...)					\
++	__bp_alloc_objs(kvzalloc, bp_default_gfp(__VA_ARGS__), typeof(VAR_OR_TYPE), 1)
++#define kvzalloc_objs(VAR_OR_TYPE, COUNT, ...)				\
++	__bp_alloc_objs(kvzalloc, bp_default_gfp(__VA_ARGS__), typeof(VAR_OR_TYPE), COUNT)
++#define kvzalloc_flex(VAR_OR_TYPE, FAM, COUNT, ...)			\
++	__bp_alloc_flex(kvzalloc, bp_default_gfp(__VA_ARGS__), typeof(VAR_OR_TYPE), FAM, COUNT)
++#endif /* LINUX_VERSION_IS_LESS(7,0,0) */
++
+ #endif /* __BACKPORT_SLAB_H */
+--- a/backport-include/linux/spinlock.h
++++ b/backport-include/linux/spinlock.h
+@@ -28,4 +28,10 @@
+ 	})
+ #endif /* LINUX_VERSION_IS_LESS(4,19,0) */
+ 
++#if LINUX_VERSION_IS_LESS(6,11,0)
++DEFINE_LOCK_GUARD_1(spinlock_bh, spinlock_t,
++		    spin_lock_bh(_T->lock),
++		    spin_unlock_bh(_T->lock))
++#endif /* LINUX_VERSION_IS_LESS(6,11,0) */
++
+ #endif /* __BACKPORT_SPINLOCK_H */
+--- a/backport-include/linux/rcupdate.h
++++ b/backport-include/linux/rcupdate.h
+@@ -97,4 +97,9 @@
+ })
+ #endif
+ 
++#ifndef lockdep_assert_in_rcu_read_lock
++#define lockdep_assert_in_rcu_read_lock()				\
++	RCU_LOCKDEP_WARN(!rcu_read_lock_held(), "RCU read lock not held")
++#endif
++
+ #endif /* __BACKPORT_LINUX_RCUPDATE_H */
+--- a/backport-include/linux/workqueue.h
++++ b/backport-include/linux/workqueue.h
+@@ -0,0 +1,21 @@
++#ifndef __BACKPORT_LINUX_WORKQUEUE_H
++#define __BACKPORT_LINUX_WORKQUEUE_H
++#include_next <linux/workqueue.h>
++#include <linux/version.h>
++
++#if LINUX_VERSION_IS_LESS(6,17,0)
++#define system_dfl_wq system_unbound_wq
++#endif
++
++/* Before 6.9 there are no BH workqueues, a high priority one runs the work in process context. */
++#if LINUX_VERSION_IS_LESS(6,9,0)
++#define system_bh_wq system_highpri_wq
++#define system_bh_highpri_wq system_highpri_wq
++#endif
++
++#if LINUX_VERSION_IS_LESS(6,16,0)
++#define from_work(var, callback_work, work_fieldname)			\
++	container_of(callback_work, typeof(*var), work_fieldname)
++#endif
++
++#endif /* __BACKPORT_LINUX_WORKQUEUE_H */

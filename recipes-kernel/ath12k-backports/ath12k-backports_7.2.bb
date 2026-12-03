@@ -40,6 +40,7 @@ SRC_URI = " \
     file://ath12k/110-wifi-ath12k-fix-stride-mismatch-in-mac_phy_caps_parse.patch \
     file://393-wifi-mac80211-allow-peer-bssid-block-ack-for-apup.patch \
     file://900-wifi-ath12k-fall-back-to-mhi_power_down-on-old-kernels.patch \
+    file://901-backports-add-compat-for-kernel-apis-newer-than-6.6.patch \
 "
 SRC_URI[sha256sum] = "6ec76a4cb0988b5382b2fc5053610a56ada90b8ef6a5a4f2807cd433badb9454"
 
