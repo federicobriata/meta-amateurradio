@@ -25,6 +25,12 @@ A BSS with WPA but without a PSK (WPA-EAP, for example) cannot derive the
 key: its APuP peers are ignored, instead of being authorized with no
 pairwise key, which would let mac80211 accept their unencrypted frames.
 
+The PTK is derived from the PSK that hostapd_get_psk() selects for the
+peer address, not from the head of the PSK list: with wpa_psk_file the
+head is the last line, which can be the key of a single station. A peer
+without a PSK is ignored like those of a BSS without any PSK, instead of
+being added and removed again at each beacon.
+
 Upstream-Status: Pending
 ---
 --- a/src/ap/ap_config.h
@@ -128,21 +134,14 @@ Upstream-Status: Pending
  
  void apup_process_beacon(struct hostapd_data *hapd,
                const struct ieee80211_mgmt *mgmt, size_t len,
-@@ -39,9 +118,26 @@
+@@ -39,8 +118,29 @@
  	        os_memcmp(elems->ssid, hapd->conf->ssid.ssid, elems->ssid_len))
  		return;
  
-+	/* The key is derived from the PSK: without one a peer would be
-+	 * authorized with no pairwise key and mac80211 would accept its
-+	 * unencrypted frames */
-+	if (hapd->conf->wpa && !hapd->conf->ssid.wpa_psk)
-+		return;
-+
 +	const u8 *peer_nonce = apup_peer_session_nonce(mgmt, len);
 +
  	struct sta_info* sta_ret = ap_get_sta(hapd, mgmt->bssid);
 -	if (sta_ret)
--		return;
 +	if (sta_ret) {
 +		if (apup_same_session(sta_ret, peer_nonce))
 +			return;
@@ -154,10 +153,19 @@ Upstream-Status: Pending
 +		           MAC2STR(mgmt->bssid));
 +		ap_free_sta(hapd, sta_ret);
 +	}
++
++	/* The key is derived from the PSK that applies to the peer, not from the
++	 * head of the list (the last line of wpa_psk_file, which can be the key
++	 * of a single station): without one a peer would be authorized with no
++	 * pairwise key and mac80211 would accept its unencrypted frames. Only a
++	 * peer about to be (re-)added needs it: the lookup logs at each call */
++	const u8 *psk = hapd->conf->wpa ?
++		hostapd_get_psk(hapd->conf, mgmt->bssid, NULL, NULL, NULL) : NULL;
++	if (hapd->conf->wpa && !psk)
+ 		return;
  
  	sta_ret = ap_sta_add(hapd, mgmt->bssid);
- 	if (!sta_ret)
-@@ -51,6 +147,11 @@
+@@ -51,6 +151,11 @@
  		return;
  	}
  
@@ -169,7 +177,7 @@ Upstream-Status: Pending
  	/* TODO: this has been added just to making compiler happy after breaking
  	 * changes introduced in 11a607d121df512e010148bedcb4263a03329dc7 to support
  	 * IEEE80211BE Multi Link Operation. Look at that commit with more time and
-@@ -76,8 +177,7 @@
+@@ -76,8 +181,7 @@
  	sta_ret->flags |= WLAN_STA_AUTH;
  	wpa_auth_sm_event(sta_ret->wpa_sm, WPA_AUTH);
  
@@ -179,11 +187,11 @@ Upstream-Status: Pending
  	sta_ret->auth_alg = WLAN_AUTH_OPEN;
  	mlme_authenticate_indication(hapd, sta_ret);
  
-@@ -180,6 +280,45 @@
+@@ -180,6 +284,45 @@
  	os_free(sta_ret->ifname_wds);
  	sta_ret->ifname_wds = os_strdup(mIfname);
  
-+	if (hapd->conf->wpa && hapd->conf->ssid.wpa_psk) {
++	if (psk) {
 +		int cipher = wpa_pick_pairwise_cipher(hapd->conf->wpa_pairwise, 0);
 +		u8 zero_nonce[WPA_NONCE_LEN];
 +		const u8 *own_n = zero_nonce, *peer_n = zero_nonce;
@@ -200,7 +208,7 @@ Upstream-Status: Pending
 +			peer_n = peer_nonce;
 +		}
 +
-+		ret = wpa_pmk_to_ptk(hapd->conf->ssid.wpa_psk->psk, PMK_LEN,
++		ret = wpa_pmk_to_ptk(psk, PMK_LEN,
 +		                     "Pairwise key expansion",
 +		                     hapd->own_addr, mgmt->bssid,
 +		                     own_n, peer_n, &ptk,
