@@ -39,6 +39,15 @@ for ever. If the Commit does not come in time it starts the exchange itself,
 once: the peer that still has the station receives the Commit in the Accepted
 state, removes the station and starts again.
 
+With PMF on both ends an SAE peer is marked as an MFP station, so that the
+robust management frames exchanged with it, like Block Ack, are protected with
+the pairwise key. A BSS that requires PMF drops the peers that do not support
+it, a BSS that only supports it keeps them without protection.
+
+The protected Block Ack frames of a peer reach the receiver with the BSSID of
+the peer, so the receiving mac80211 has to let them through its BSSID filter
+like the unprotected ones: without that the peer cannot aggregate towards it.
+
 Upstream-Status: Pending
 ---
 --- a/src/ap/apup.c
@@ -158,7 +167,7 @@ Upstream-Status: Pending
  		return;
  
  	sta_ret = ap_sta_add(hapd, mgmt->bssid);
-@@ -156,6 +214,46 @@
+@@ -156,6 +214,70 @@
  		sta_ret->apup_peer_nonce_set = true;
  	}
  
@@ -193,6 +202,30 @@ Upstream-Status: Pending
 +		ap_free_sta(hapd, sta_ret);
 +}
 +
++/* Whether the robust management frames exchanged with the peer, like the Block
++ * Ack ones, have to be protected with the pairwise key: 1 yes, 0 no, -1 when
++ * PMF is required and the peer cannot do it */
++static int apup_peer_pmf(struct hostapd_data *hapd,
++                         const struct ieee802_11_elems *elems)
++{
++	struct wpa_ie_data rsn;
++	bool peer_pmf = false;
++
++	if (hapd->conf->ieee80211w == NO_MGMT_FRAME_PROTECTION)
++		return 0;
++
++	if (elems->rsn_ie &&
++	    wpa_parse_wpa_ie_rsn(elems->rsn_ie - 2, elems->rsn_ie_len + 2,
++	                         &rsn) == 0)
++		peer_pmf = rsn.capabilities &
++		           (WPA_CAPABILITY_MFPC | WPA_CAPABILITY_MFPR);
++
++	if (peer_pmf)
++		return 1;
++
++	return hapd->conf->ieee80211w == MGMT_FRAME_PROTECTION_REQUIRED ? -1 : 0;
++}
++
 +/* Returns 0 on success; on failure the caller has to remove the station */
 +static int apup_peer_up(struct hostapd_data *hapd, struct sta_info *sta_ret,
 +			const struct ieee80211_mgmt *mgmt, size_t len,
@@ -205,7 +238,7 @@ Upstream-Status: Pending
  	/* TODO: this has been added just to making compiler happy after breaking
  	 * changes introduced in 11a607d121df512e010148bedcb4263a03329dc7 to support
  	 * IEEE80211BE Multi Link Operation. Look at that commit with more time and
-@@ -174,8 +272,7 @@
+@@ -174,8 +296,7 @@
  	{
  		wpa_printf(MSG_INFO,
  		           "apup_process_beacon(...) Failed to add APuP peer station");
@@ -215,7 +248,7 @@ Upstream-Status: Pending
  	}
  
  	sta_ret->flags |= WLAN_STA_AUTH;
-@@ -223,8 +320,7 @@
+@@ -223,8 +344,7 @@
  	if (hostapd_get_aid(hapd, sta_ret) < 0)
  	{
  		wpa_printf(MSG_INFO, "apup_process_beacon(...) No room for more AIDs");
@@ -225,7 +258,28 @@ Upstream-Status: Pending
  	}
  
  	sta_ret->flags |= WLAN_STA_ASSOC_REQ_OK;
-@@ -255,8 +351,7 @@
+@@ -235,6 +355,20 @@
+ 
+ 	sta_ret->flags |= WLAN_STA_AUTH | WLAN_STA_ASSOC;
+ 
++	/* An SAE peer is a PMF peer when both ends use PMF */
++	if (akmp == WPA_KEY_MGMT_SAE) {
++		int pmf = apup_peer_pmf(hapd, elems);
++
++		if (pmf < 0) {
++			wpa_printf(MSG_INFO,
++			           "APuP: peer " MACSTR " does not support the required PMF",
++			           MAC2STR(mgmt->bssid));
++			return -1;
++		}
++		if (pmf)
++			sta_ret->flags |= WLAN_STA_MFP;
++	}
++
+ 	/* Then set the paramethers */
+ 	if (hostapd_sta_add(
+ 	            hapd, mgmt->bssid, sta_ret->aid,
+@@ -255,8 +389,7 @@
  	{
  		wpa_printf(MSG_INFO,
  		           "apup_process_beacon(...) Failed to set APuP peer station");
@@ -235,7 +289,7 @@ Upstream-Status: Pending
  	}
  
  	ap_sta_set_authorized(hapd, sta_ret, 1);
-@@ -276,15 +371,14 @@
+@@ -276,15 +409,14 @@
  		if (sta_ret->ifname_wds)
  			hostapd_set_wds_sta(hapd, NULL, sta_ret->addr,
  			                    sta_ret->aid, 0);
@@ -253,7 +307,7 @@ Upstream-Status: Pending
  		int cipher = wpa_pick_pairwise_cipher(hapd->conf->wpa_pairwise, 0);
  		u8 zero_nonce[WPA_NONCE_LEN];
  		const u8 *own_n = zero_nonce, *peer_n = zero_nonce;
-@@ -301,12 +395,12 @@
+@@ -301,12 +433,12 @@
  			peer_n = peer_nonce;
  		}
  
@@ -272,7 +326,7 @@ Upstream-Status: Pending
  		if (!ret)
  			ret = hostapd_drv_set_key(hapd->conf->iface, hapd, wpa_cipher_to_alg(cipher),
  			                          mgmt->bssid, 0, 0, 1, NULL, 0, ptk.tk, ptk.tk_len, KEY_FLAG_PAIRWISE_RX_TX);
-@@ -316,8 +410,7 @@
+@@ -316,8 +448,7 @@
  			wpa_printf(MSG_ERROR,
  			           "apup_process_beacon(...) Failed to install the PTK for APuP peer " MACSTR ", removing it",
  			           MAC2STR(mgmt->bssid));
@@ -282,7 +336,7 @@ Upstream-Status: Pending
  		}
  		wpa_printf(MSG_INFO, "apup_process_beacon(...) Injected %s PTK for APuP peer",
  		           per_session ? "per-session" : "static");
-@@ -327,4 +420,143 @@
+@@ -327,4 +458,143 @@
  	           "apup_process_beacon(...) Added APuP peer at %s with flags: %d,"
  	           " capabilities %d",
  	           mIfname, sta_ret->flags, sta_ret->capability);

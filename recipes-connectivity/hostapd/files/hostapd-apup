@@ -120,7 +120,7 @@ EOF
 wpa=2
 sae_password=$STAWPA
 wpa_key_mgmt=SAE
-ieee80211w=2
+ieee80211w=${PMF:-2}
 wpa_pairwise=CCMP
 rsn_pairwise=CCMP
 EOF
