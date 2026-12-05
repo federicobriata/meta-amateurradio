@@ -115,7 +115,16 @@ apup=1
 apup_peer_ifname_prefix=$APUPEER_PREFIX
 auth_algs=1
 EOF
-    if [ -n "${STAWPA:-}" ]; then
+    if [ -n "${STAWPA:-}" ] && [ "${SAE:-0}" = 1 ]; then
+    cat <<EOF >> "$HOSTAPD_CONFIG"
+wpa=2
+sae_password=$STAWPA
+wpa_key_mgmt=SAE
+ieee80211w=2
+wpa_pairwise=CCMP
+rsn_pairwise=CCMP
+EOF
+    elif [ -n "${STAWPA:-}" ]; then
     cat <<EOF >> "$HOSTAPD_CONFIG"
 wpa=2
 wpa_passphrase=$STAWPA
