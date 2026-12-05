@@ -134,6 +134,7 @@ generate_config() {
     r_width=$(radio_get WIFI_WIDTH "$1")
     r_ssid=$(radio_get_or_first SSID "$1")
     r_key=$(radio_get_or_first STAWPA "$1")
+    r_sae=$(radio_get_or_first SAE "$1")
     r_noscan=$(radio_get_or_first NOSCAN "$1")
     r_prefix=$(radio_prefix "$1")
     r_parent=$(radio_get WIFI_PARENT "$1")
@@ -199,7 +200,16 @@ apup=1
 apup_peer_ifname_prefix=$r_prefix
 auth_algs=1
 EOF
-    if [ -n "$r_key" ]; then
+    if [ -n "$r_key" ] && [ "$r_sae" = 1 ]; then
+    cat <<EOF >> "$(radio_config "$1")"
+wpa=2
+sae_password=$r_key
+wpa_key_mgmt=SAE
+ieee80211w=2
+wpa_pairwise=CCMP
+rsn_pairwise=CCMP
+EOF
+    elif [ -n "$r_key" ]; then
     cat <<EOF >> "$(radio_config "$1")"
 wpa=2
 wpa_passphrase=$r_key
