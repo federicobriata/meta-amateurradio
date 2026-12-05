@@ -29,11 +29,14 @@ IMAGE_INSTALL += "\
 	iw \
 	kernel-modules \
 	linux-firmware-ath9k \
+	linux-firmware-mt76x2 \
 	linux-firmware-ralink \
 	mtr \
 	rng-tools \
 	tcpdump \
 	tzdata \
+	usb-modeswitch \
+	usb-modeswitch-data \
 	wpa-supplicant \
 	"
 

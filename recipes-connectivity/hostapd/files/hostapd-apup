@@ -143,7 +143,7 @@ generate_config() {
     HT_CAPAB="[SHORT-GI-20][SHORT-GI-40]"
     WIDTH_DEFAULT=20
     case "$DRIVER" in
-        ath9k*|rt2800usb|ath12k*)
+        ath9k*|rt2800usb|ath12k*|mt76x2u)
             HT_CAPAB="${HT_CAPAB}[RX-STBC1]"
             WIDTH_DEFAULT=40
             ;;
