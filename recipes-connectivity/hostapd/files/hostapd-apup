@@ -135,6 +135,7 @@ generate_config() {
     r_ssid=$(radio_get_or_first SSID "$1")
     r_key=$(radio_get_or_first STAWPA "$1")
     r_sae=$(radio_get_or_first SAE "$1")
+    r_pmf=$(radio_get_or_first PMF "$1")
     r_noscan=$(radio_get_or_first NOSCAN "$1")
     r_prefix=$(radio_prefix "$1")
     r_parent=$(radio_get WIFI_PARENT "$1")
@@ -205,7 +206,7 @@ EOF
 wpa=2
 sae_password=$r_key
 wpa_key_mgmt=SAE
-ieee80211w=2
+ieee80211w=${r_pmf:-2}
 wpa_pairwise=CCMP
 rsn_pairwise=CCMP
 EOF
