@@ -85,19 +85,31 @@ generate_config() {
         case "$HT_CAPAB" in *HT40[+-]*) NOSCAN_OPT=noscan=1 ;; esac
     fi
 
+    HW_MODE=g
+    PHY_5G=
+    if [ "$WIFI_CHANNEL" -gt 14 ]; then
+        HW_MODE=a
+        if [ "$WIFI_CHANNEL" -ge 149 ]; then C0=149; R=5; elif [ "$WIFI_CHANNEL" -ge 100 ]; then C0=100; R=4; else C0=36; R=4; fi
+        CENTRE=$((C0 + (WIFI_CHANNEL - C0) / 16 * 16 + 6))
+        if [ $((WIFI_CHANNEL % 8)) -eq "$R" ]; then HT_DIR="[HT40+]"; else HT_DIR="[HT40-]"; fi
+        HT_CAPAB="${HT_DIR}[SHORT-GI-20][SHORT-GI-40]"
+        PHY_5G=$(printf 'ieee80211ac=1\nvht_oper_chwidth=1\nvht_oper_centr_freq_seg0_idx=%s\nvht_capab=[SHORT-GI-80]\nieee80211ax=1\nhe_oper_chwidth=1\nhe_oper_centr_freq_seg0_idx=%s' "$CENTRE" "$CENTRE")
+    fi
+
     cat <<EOF > "$HOSTAPD_CONFIG"
 interface=$WIFI_IF
 ctrl_interface=/var/run/hostapd
 driver=nl80211
 ssid=$SSID
 channel=$WIFI_CHANNEL
-hw_mode=g
+hw_mode=$HW_MODE
 ieee80211n=1
 wmm_enabled=1
 country_code=$COUNTRY_CODE
 stationary_ap=0
 ht_capab=$HT_CAPAB
 $NOSCAN_OPT
+$PHY_5G
 preamble=1
 apup=1
 apup_peer_ifname_prefix=$APUPEER_PREFIX
