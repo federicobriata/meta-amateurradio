@@ -73,7 +73,7 @@ generate_config() {
         HT40_DIRECTION="[HT40-]"
     fi
     case "$DRIVER" in
-        ath9k*|rt2800usb)
+        ath9k*|rt2800usb|ath12k*)
             HT_CAPAB="${HT40_DIRECTION}[SHORT-GI-20][SHORT-GI-40][RX-STBC1]"
             ;;
         *)
