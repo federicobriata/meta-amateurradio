@@ -10,7 +10,6 @@ umask 077
 
 . @LIBEXECDIR@/hostapd-apup/common.sh
 
-HOSTAPD_CONFIG=/tmp/hostapup_apup.conf
 NAT_CHAIN=APUP_MESH_NAT
 
 cleanup_nat() {
@@ -19,6 +18,43 @@ cleanup_nat() {
         iptables -t nat -F "$NAT_CHAIN"
         iptables -t nat -X "$NAT_CHAIN"
     fi
+}
+
+# $1: radio number; the hostapd configuration of the radio
+radio_config() {
+    if [ "$1" = 1 ]; then
+        echo /tmp/hostapup_apup.conf
+    else
+        echo "/tmp/hostapup_apup$1.conf"
+    fi
+}
+
+# $1: PHY interface, $2: new interface, $3: radio number; the address is the one of the PHY interface with a bit of its first byte flipped
+add_virtual_radio() {
+    av_mac=$(cat "/sys/class/net/$1/address")
+    av_first=$(printf '%s' "$av_mac" | cut -d: -f1)
+    av_mac=$(printf '%02x:%s' $((0x$av_first ^ (2 * ($3 - 1)))) "${av_mac#*:}")
+    iw dev "$1" interface add "$2" type __ap addr "$av_mac"
+}
+
+# $1: radio number, $2: seconds to wait; an interface that does not exist is added to the PHY of WIFI_PARENT when that is set
+wait_radio() {
+    wr_if=$(radio_get WIFI_IF "$1")
+    wr_parent=$(radio_get WIFI_PARENT "$1")
+    wr_waited=0
+    while [ ! -e "/sys/class/net/$wr_if/address" ]; do
+        if [ -n "$wr_parent" ] && [ -e "/sys/class/net/$wr_parent/address" ]; then
+            add_virtual_radio "$wr_parent" "$wr_if" "$1" || true
+            if [ -e "/sys/class/net/$wr_if/address" ]; then
+                break
+            fi
+        fi
+        if [ "$wr_waited" -ge "$2" ]; then
+            return 1
+        fi
+        sleep 1
+        wr_waited=$((wr_waited + 1))
+    done
 }
 
 prepare() {
@@ -35,22 +71,43 @@ prepare() {
     mesh_load "$MESH_PROTO"
     mkdir -p "$MESH_STATE_DIR"
     echo "$MESH_PROTO" > "$MESH_STATE_FILE"
+    # The other radios are optional: one that is not there after 20 seconds is left out
+    radios=1
+    for n in 2 3; do
+        if [ -z "$(radio_get WIFI_IF "$n")" ]; then
+            continue
+        fi
+        if wait_radio "$n" 20; then
+            radios="$radios $n"
+        else
+            echo "Wi-Fi interface $(radio_get WIFI_IF "$n") (radio $n) not found, left out" >&2
+        fi
+    done
+    echo "$radios" > "$RADIOS_FILE"
     rfkill unblock all
-    ip link set "$WIFI_IF" down
+    for n in $radios; do
+        ip link set "$(radio_get WIFI_IF "$n")" down
+    done
     sleep 1
     iw reg set "$COUNTRY_CODE"
     sleep 1
-    iw dev "$WIFI_IF" set txpower $TX_POWER
-    sleep 1
-    iw dev "$WIFI_IF" set type __ap
-    ip link set "$WIFI_IF" mtu 1500
+    for n in $radios; do
+        r_if=$(radio_get WIFI_IF "$n")
+        # shellcheck disable=SC2046 # the power setting can be several words
+        iw dev "$r_if" set txpower $(radio_get_or_first TX_POWER "$n")
+        sleep 1
+        iw dev "$r_if" set type __ap
+        ip link set "$r_if" mtu 1500
+    done
     if [ -n "${HOTSPOT_IP:-}" ]; then
         ip addr replace "$HOTSPOT_CIDR" dev "$WIFI_IF"
     fi
 
     mesh_create
     rfkill unblock all
-    ip link set "$WIFI_IF" up
+    for n in $radios; do
+        ip link set "$(radio_get WIFI_IF "$n")" up
+    done
     mesh_up
 
     if [ -n "${HOTSPOT_IP:-}" ]; then
@@ -66,42 +123,69 @@ prepare() {
     echo "Mesh prepared. Node IP: $NODE_IP$(mesh_info)"
 }
 
+# $1: radio number
 generate_config() {
-    DRIVER=$(basename "$(readlink "/sys/class/net/$WIFI_IF/device/driver")")
-    HT40_DIRECTION="[HT40+]"
-    if [ "$WIFI_CHANNEL" -gt 7 ]; then
-        HT40_DIRECTION="[HT40-]"
+    r_if=$(radio_get WIFI_IF "$1")
+    r_channel=$(radio_get WIFI_CHANNEL "$1")
+    if [ -z "$r_channel" ]; then
+        echo "WIFI_CHANNEL of radio $1 is not set" >&2
+        exit 1
     fi
+    r_width=$(radio_get WIFI_WIDTH "$1")
+    r_ssid=$(radio_get_or_first SSID "$1")
+    r_key=$(radio_get_or_first STAWPA "$1")
+    r_noscan=$(radio_get_or_first NOSCAN "$1")
+    r_prefix=$(radio_prefix "$1")
+    r_parent=$(radio_get WIFI_PARENT "$1")
+    DRIVER=$(basename "$(readlink "/sys/class/net/${r_parent:-$r_if}/device/driver")")
+
+    # 2.4 GHz: 40 MHz by default for the drivers that are known to do it, 20 MHz for the others
+    HT_CAPAB="[SHORT-GI-20][SHORT-GI-40]"
+    WIDTH_DEFAULT=20
     case "$DRIVER" in
         ath9k*|rt2800usb|ath12k*)
-            HT_CAPAB="${HT40_DIRECTION}[SHORT-GI-20][SHORT-GI-40][RX-STBC1]"
-            ;;
-        *)
-            HT_CAPAB="[SHORT-GI-20][SHORT-GI-40]"
+            HT_CAPAB="${HT_CAPAB}[RX-STBC1]"
+            WIDTH_DEFAULT=40
             ;;
     esac
-    NOSCAN_OPT=
-    if [ "${NOSCAN:-1}" = 1 ] && grep -q noscan @SBINDIR@/hostapd; then
-        case "$HT_CAPAB" in *HT40[+-]*) NOSCAN_OPT=noscan=1 ;; esac
-    fi
-
     HW_MODE=g
     PHY_5G=
-    if [ "$WIFI_CHANNEL" -gt 14 ]; then
+    if [ "$r_channel" -gt 14 ]; then
+        # A channel above 14 is on the 5 GHz band: 80 MHz by default (HT40, VHT80 and HE80)
         HW_MODE=a
-        if [ "$WIFI_CHANNEL" -ge 149 ]; then C0=149; R=5; elif [ "$WIFI_CHANNEL" -ge 100 ]; then C0=100; R=4; else C0=36; R=4; fi
-        CENTRE=$((C0 + (WIFI_CHANNEL - C0) / 16 * 16 + 6))
-        if [ $((WIFI_CHANNEL % 8)) -eq "$R" ]; then HT_DIR="[HT40+]"; else HT_DIR="[HT40-]"; fi
-        HT_CAPAB="${HT_DIR}[SHORT-GI-20][SHORT-GI-40]"
-        PHY_5G=$(printf 'ieee80211ac=1\nvht_oper_chwidth=1\nvht_oper_centr_freq_seg0_idx=%s\nvht_capab=[SHORT-GI-80]\nieee80211ax=1\nhe_oper_chwidth=1\nhe_oper_centr_freq_seg0_idx=%s' "$CENTRE" "$CENTRE")
+        WIDTH_DEFAULT=80
+        if [ "$r_channel" -ge 149 ]; then C0=149; R=5; elif [ "$r_channel" -ge 100 ]; then C0=100; R=4; else C0=36; R=4; fi
+        if [ $((r_channel % 8)) -eq "$R" ]; then HT40_DIRECTION="[HT40+]"; else HT40_DIRECTION="[HT40-]"; fi
+        HT_CAPAB="[SHORT-GI-20][SHORT-GI-40]"
+    else
+        HT40_DIRECTION="[HT40+]"
+        if [ "$r_channel" -gt 7 ]; then
+            HT40_DIRECTION="[HT40-]"
+        fi
+    fi
+    : "${r_width:=$WIDTH_DEFAULT}"
+    if [ "$r_width" -ge 40 ]; then
+        HT_CAPAB="${HT40_DIRECTION}${HT_CAPAB}"
+    fi
+    if [ "$r_channel" -gt 14 ]; then
+        if [ "$r_width" -ge 80 ]; then
+            CENTRE=$((C0 + (r_channel - C0) / 16 * 16 + 6))
+            PHY_5G=$(printf 'ieee80211ac=1\nvht_oper_chwidth=1\nvht_oper_centr_freq_seg0_idx=%s\nvht_capab=[SHORT-GI-80]\nieee80211ax=1\nhe_oper_chwidth=1\nhe_oper_centr_freq_seg0_idx=%s' "$CENTRE" "$CENTRE")
+        else
+            PHY_5G=$(printf 'ieee80211ac=1\nvht_oper_chwidth=0\nvht_capab=[SHORT-GI-80]\nieee80211ax=1\nhe_oper_chwidth=0')
+        fi
+    fi
+    NOSCAN_OPT=
+    if [ "$HW_MODE" = g ] && [ "$r_width" -ge 40 ] && [ "${r_noscan:-1}" = 1 ] && grep -q noscan @SBINDIR@/hostapd; then
+        NOSCAN_OPT=noscan=1
     fi
 
-    cat <<EOF > "$HOSTAPD_CONFIG"
-interface=$WIFI_IF
+    cat <<EOF > "$(radio_config "$1")"
+interface=$r_if
 ctrl_interface=/var/run/hostapd
 driver=nl80211
-ssid=$SSID
-channel=$WIFI_CHANNEL
+ssid=$r_ssid
+channel=$r_channel
 hw_mode=$HW_MODE
 ieee80211n=1
 wmm_enabled=1
@@ -112,13 +196,13 @@ $NOSCAN_OPT
 $PHY_5G
 preamble=1
 apup=1
-apup_peer_ifname_prefix=$APUPEER_PREFIX
+apup_peer_ifname_prefix=$r_prefix
 auth_algs=1
 EOF
-    if [ -n "${STAWPA:-}" ]; then
-    cat <<EOF >> "$HOSTAPD_CONFIG"
+    if [ -n "$r_key" ]; then
+    cat <<EOF >> "$(radio_config "$1")"
 wpa=2
-wpa_passphrase=$STAWPA
+wpa_passphrase=$r_key
 wpa_key_mgmt=WPA-PSK
 wpa_pairwise=CCMP
 rsn_pairwise=CCMP
@@ -133,7 +217,12 @@ case "${1:-}" in
     start)
         load_addresses
         mesh_load "$(mesh_active_proto)"
-        generate_config
+        configs=
+        for n in $(active_radios); do
+            generate_config "$n"
+            configs="$configs $(radio_config "$n")"
+            echo "Radio $n: $(radio_get WIFI_IF "$n") on channel $(radio_get WIFI_CHANNEL "$n")"
+        done
         if [ -n "${HOTSPOT_IP:-}" ]; then
             dnsmasq --interface="$WIFI_IF" --except-interface=lo --bind-interfaces \
                 --pid-file=/run/hostapd-apup/dnsmasq.pid \
@@ -144,13 +233,19 @@ case "${1:-}" in
         fi
         mesh_start
         @SBINDIR@/apup-watchdog &
-        echo "Starting hostapd on channel $WIFI_CHANNEL"
-        exec @SBINDIR@/hostapd "$HOSTAPD_CONFIG"
+        echo "Starting hostapd"
+        # shellcheck disable=SC2086 # one configuration file per radio
+        exec @SBINDIR@/hostapd $configs
         ;;
     stop)
         cleanup_nat
         mesh_load "$(mesh_active_proto)"
         mesh_stop
+        for n in $(active_radios); do
+            if [ -n "$(radio_get WIFI_PARENT "$n")" ]; then
+                iw dev "$(radio_get WIFI_IF "$n")" del 2>/dev/null || true
+            fi
+        done
         ;;
     *)
         echo "Usage: $0 {prepare|start|stop}" >&2

@@ -18,7 +18,9 @@ mesh_load "$(mesh_active_proto)"
 set +e
 warned_mac=
 adapter_missing=0
-echo "Watcher started: waiting for ${APUPEER_PREFIX}X interfaces..."
+for radio in $(active_radios); do
+    echo "Watcher started: waiting for $(radio_prefix "$radio")X interfaces (radio $radio)..."
+done
 while true; do
     current_mac=$(cat "/sys/class/net/$WIFI_IF/address" 2>/dev/null)
     if [ -z "$current_mac" ]; then
@@ -39,17 +41,20 @@ while true; do
         adapter_missing=0
         warned_mac=
     fi
-    for sta_path in /sys/class/net/"$APUPEER_PREFIX"*; do
-        [ -e "$sta_path" ] || continue
-        sta_if=${sta_path##*/}
-        PEER_NUM=${sta_if#"$APUPEER_PREFIX"}
-        case "$PEER_NUM" in
-            ''|*[!0-9]*) continue ;;
-        esac
-        if mesh_peer_attached "$sta_if" "$PEER_NUM"; then
-            continue
-        fi
-        mesh_peer_up "$sta_if" "$PEER_NUM"
+    for radio in $(active_radios); do
+        prefix=$(radio_prefix "$radio")
+        for sta_path in /sys/class/net/"$prefix"*; do
+            [ -e "$sta_path" ] || continue
+            sta_if=${sta_path##*/}
+            PEER_NUM=${sta_if#"$prefix"}
+            case "$PEER_NUM" in
+                ''|*[!0-9]*) continue ;;
+            esac
+            if mesh_peer_attached "$sta_if" "$PEER_NUM"; then
+                continue
+            fi
+            mesh_peer_up "$sta_if" "$PEER_NUM"
+        done
     done
     sleep 2
 done
